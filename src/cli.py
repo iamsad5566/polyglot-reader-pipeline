@@ -4,14 +4,14 @@ Input modes (exactly one):
     --file PATH       local .txt / .md article (repeatable)
     --url URL         article URL fetched with trafilatura (repeatable)
     --clipboard       article text, or a single article URL, from the system clipboard
-    --rss [FEED ...]  newest unread entries from config/feeds.yaml
-                      (no args = all enabled feeds; args = feed names or ad-hoc URLs)
+    --rss [FEED ...]  unread entries among the newest N of each feed in config/feeds.yaml
+                      (no args = all enabled feeds; args = feed names, categories, or URLs)
 
 Examples:
     uv run polyglot --file examples/sample_article.md
     uv run polyglot --clipboard
     uv run polyglot --rss
-    uv run polyglot --rss aeon --limit 1 --non-interactive
+    uv run polyglot --rss tech --limit 1 --non-interactive
 """
 
 from __future__ import annotations
@@ -38,10 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--rss",
         nargs="*",
         metavar="FEED",
-        help="newest unread entries from --feeds-config; optionally restrict to feed names or URLs",
+        help="unread entries from --feeds-config; optionally restrict to feed names, categories, or URLs",
     )
     p.add_argument("--feeds-config", type=Path, default=DEFAULT_FEEDS_PATH, help="default: config/feeds.yaml")
-    p.add_argument("--limit", type=int, help="max new entries per feed (overrides feeds.yaml)")
+    p.add_argument("--limit", type=int, help="max articles to process per feed (default: every unread one in the window)")
     p.add_argument("--lang", help="article language (default: en; for --rss, the feed's lang)")
     p.add_argument("--non-interactive", action="store_true", help="accept all top candidates, no labels")
     p.add_argument("--force", action="store_true", help="re-process articles already ingested")
@@ -86,22 +86,37 @@ def iter_articles(args, store: ArticleStore) -> Iterator[Article]:
             yield fetch_article(url, lang=lang)
         return
 
-    from src.ingestion.feeds_config import FeedSpec, load_feeds_config, select_feeds
+    from src.ingestion.feeds_config import FeedsConfig, FeedSpec, load_feeds_config, select_feeds
+    from src.ingestion.web import make_fetcher
 
     adhoc_only = bool(args.rss) and all(s.startswith(("http://", "https://")) for s in args.rss)
     if adhoc_only and not args.feeds_config.exists():
-        specs = [FeedSpec(name=u, url=u) for u in args.rss]
+        config = FeedsConfig(feeds=[FeedSpec(name=u, url=u) for u in args.rss])
     else:
-        specs = select_feeds(load_feeds_config(args.feeds_config), args.rss)
+        config = load_feeds_config(args.feeds_config)
+    specs = select_feeds(config.feeds, args.rss)
     if not specs:
         print(f"No enabled feeds in {args.feeds_config}.")
         return
 
+    settings = config.settings
+    fetcher = make_fetcher(settings.request_delay_sec, settings.user_agent)
     for spec in specs:
-        limit = args.limit or spec.limit
-        print(f"\n--- feed: {spec.name} (up to {limit} unread)")
+        cap = f", process up to {args.limit}" if args.limit else ""
+        print(f"\n--- feed: {spec.name} (checking newest {spec.max_articles}{cap})")
         try:
-            articles = fetch_rss(spec.url, limit=limit, lang=args.lang or spec.lang, skip=skip)
+            articles = fetch_rss(
+                spec.url,
+                limit=args.limit,
+                lang=args.lang or spec.lang,
+                fetcher=fetcher,
+                skip=skip,
+                window=spec.max_articles,
+                full_text_in_rss=spec.full_text_in_rss,
+                min_word_count=settings.min_word_count,
+                category=spec.category,
+                on_skip=store.mark_skipped,
+            )
         except Exception as exc:  # noqa: BLE001 - one broken feed must not stop the rest
             print(f"  ! feed failed: {exc}", file=sys.stderr)
             continue

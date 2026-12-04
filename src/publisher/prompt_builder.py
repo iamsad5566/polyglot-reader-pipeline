@@ -32,6 +32,7 @@ def build_highlights(article: Article, candidates: list[CandidatePhrase], labels
             "url": article.url,
             "published_at": article.published_at,
             "lang": article.lang,
+            "category": article.category,
         },
         "highlights": [
             {

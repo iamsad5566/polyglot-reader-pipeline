@@ -132,7 +132,7 @@ def test_cli_clipboard_url_fetches_article(monkeypatch, data_dir, output_dir):
 
     fetched = []
 
-    def fake_fetch(url, limiter=None):
+    def fake_fetch(url, limiter=None, user_agent=None):
         fetched.append(url)
         return ARTICLE_HTML.encode()
 
@@ -163,58 +163,105 @@ def _feed_xml(items):
     ).encode()
 
 
+FEEDS_YAML = """
+settings:
+  user_agent: "TestBot/1.0"
+  request_delay_sec: 2.0
+  min_word_count: 200
+  max_articles_per_feed: 2
+feeds:
+  - name: "News Test"
+    url: "https://news.test/feed"
+    category: "news"
+    full_text_in_rss: true
+  - name: "Off Feed"
+    url: "https://off.test/feed"
+    category: "tech"
+    enabled: false
+"""
+
+
 @pytest.fixture
 def feeds_env(tmp_path, monkeypatch):
     config = tmp_path / "feeds.yaml"
-    config.write_text(
-        "defaults: {limit: 1}\n"
-        "feeds:\n"
-        "  - {name: news, url: 'https://news.test/feed'}\n"
-        "  - {name: 'off', url: 'https://off.test/feed', enabled: false}\n"
-    )
+    config.write_text(FEEDS_YAML)
     feeds = {
         "https://news.test/feed": _feed_xml([
+            ("Newest Story", "newest", "Wed, 02 Dec 2026 00:00:00 GMT"),
+            ("Middle Story", "middle", "Tue, 01 Dec 2026 00:00:00 GMT"),
             ("Old Story", "old", "Mon, 01 Jan 2024 00:00:00 GMT"),
-            ("New Story", "new", "Tue, 01 Dec 2026 00:00:00 GMT"),
         ]),
         "https://off.test/feed": _feed_xml([("Off Story", "off", "Tue, 01 Dec 2026 00:00:00 GMT")]),
     }
     calls = []
 
-    def fake_fetch(url, limiter=None):
-        calls.append(url)
+    def fake_fetch(url, limiter=None, user_agent=None, **kw):
+        calls.append((url, user_agent))
         return feeds[url]
 
     monkeypatch.setattr("src.ingestion.web.fetch_bytes", fake_fetch)
     return config, calls
 
 
-def test_cli_rss_reads_config_newest_unread_first(feeds_env, data_dir, output_dir):
+def stored_titles(data_dir):
+    return {json.loads(p.read_text())["title"] for p in (data_dir / "raw_articles").glob("*.json")}
+
+
+def test_cli_rss_reads_config_window_and_settings(feeds_env, data_dir, output_dir):
     config, calls = feeds_env
     args = ["--rss", "--feeds-config", str(config), "--non-interactive"]
 
     assert run(args, data_dir, output_dir) == 0
-    stored = [json.loads(p.read_text())["title"] for p in (data_dir / "raw_articles").glob("*.json")]
-    assert stored == ["New Story"]
-    assert "https://off.test/feed" not in calls  # disabled feed not fetched
+    # newest 2 entries checked, both unread -> both processed; the old one is outside the window
+    assert stored_titles(data_dir) == {"Newest Story", "Middle Story"}
+    assert [u for u, _ in calls] == ["https://news.test/feed"]  # disabled feed skipped
+    assert all(ua == "TestBot/1.0" for _, ua in calls)  # user_agent from settings
 
-    # second run: newest is already read, so the next unread one is picked
+    # category flows into highlights.json
+    packet = next(p for p in output_dir.iterdir() if "newest-story" in p.name)
+    assert json.loads((packet / "highlights.json").read_text())["article"]["category"] == "news"
+
+    # second run: everything in the window is read -> nothing new
     assert run(args, data_dir, output_dir) == 0
-    stored = {json.loads(p.read_text())["title"] for p in (data_dir / "raw_articles").glob("*.json")}
-    assert stored == {"New Story", "Old Story"}
-
-    # third run: nothing unread left
-    assert run(args, data_dir, output_dir) == 0
-    assert len(list((data_dir / "raw_articles").glob("*.json"))) == 2
+    assert len(stored_titles(data_dir)) == 2
 
 
-def test_cli_rss_named_feed_and_limit_override(feeds_env, data_dir, output_dir):
+def test_cli_rss_limit_caps_processing(feeds_env, data_dir, output_dir):
+    config, _ = feeds_env
+    args = ["--rss", "--feeds-config", str(config), "--non-interactive", "--limit", "1"]
+    run(args, data_dir, output_dir)
+    assert stored_titles(data_dir) == {"Newest Story"}
+    run(args, data_dir, output_dir)
+    assert stored_titles(data_dir) == {"Newest Story", "Middle Story"}
+
+
+def test_cli_rss_select_by_name_slug_and_category(feeds_env, data_dir, output_dir):
     config, calls = feeds_env
-    assert run(["--rss", "off", "--feeds-config", str(config), "--non-interactive"], data_dir, output_dir) == 0
-    assert calls == ["https://off.test/feed"]
-    assert run(["--rss", "news", "--limit", "5", "--feeds-config", str(config), "--non-interactive"],
+    assert run(["--rss", "tech", "--feeds-config", str(config), "--non-interactive"], data_dir, output_dir) == 0
+    assert [u for u, _ in calls] == ["https://off.test/feed"]
+    calls.clear()
+    assert run(["--rss", "news-test", "--feeds-config", str(config), "--non-interactive"],
                data_dir, output_dir) == 0
-    assert len(list((data_dir / "raw_articles").glob("*.json"))) == 3
+    assert [u for u, _ in calls] == ["https://news.test/feed"]
+
+
+def test_cli_rss_short_articles_skipped_and_not_refetched(feeds_env, data_dir, output_dir, monkeypatch, capsys):
+    config, _ = feeds_env
+    short_feed = (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>'
+        "<item><title>Flash</title><link>https://news.test/flash</link>"
+        "<pubDate>Thu, 03 Dec 2026 00:00:00 GMT</pubDate><description>Tiny flash.</description></item>"
+        "</channel></rss>"
+    ).encode()
+    monkeypatch.setattr("src.ingestion.web.fetch_bytes", lambda url, **kw: short_feed)
+    args = ["--rss", "news-test", "--feeds-config", str(config), "--non-interactive"]
+    assert run(args, data_dir, output_dir) == 0
+    assert "too short" in capsys.readouterr().out
+    (rec,) = (data_dir / "raw_articles").glob("*.json")
+    assert json.loads(rec.read_text())["skipped_reason"].startswith("too short")
+    assert not output_dir.exists()
+    run(args, data_dir, output_dir)
+    assert "too short" not in capsys.readouterr().out  # already recorded, not re-checked
 
 
 def test_cli_rss_unknown_feed(feeds_env, data_dir, output_dir, capsys):
@@ -234,13 +281,13 @@ def test_cli_rss_broken_feed_does_not_stop_others(feeds_env, data_dir, output_di
 
     real = web.fetch_bytes
 
-    def flaky(url, limiter=None):
+    def flaky(url, **kw):
         if url == "https://off.test/feed":
             raise OSError("boom")
-        return real(url, limiter)
+        return real(url, **kw)
 
     monkeypatch.setattr("src.ingestion.web.fetch_bytes", flaky)
-    assert run(["--rss", "off", "news", "--feeds-config", str(config), "--non-interactive"],
+    assert run(["--rss", "tech", "news", "--feeds-config", str(config), "--non-interactive"],
                data_dir, output_dir) == 0
     assert "feed failed: boom" in capsys.readouterr().err
-    assert len(list((data_dir / "raw_articles").glob("*.json"))) == 1
+    assert len(stored_titles(data_dir)) == 2

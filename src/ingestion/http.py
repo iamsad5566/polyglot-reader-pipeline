@@ -39,8 +39,13 @@ class RateLimiter:
 DEFAULT_LIMITER = RateLimiter()
 
 
-def fetch_bytes(url: str, limiter: RateLimiter | None = None, timeout: float = 20.0) -> bytes:
+def fetch_bytes(
+    url: str,
+    limiter: RateLimiter | None = None,
+    timeout: float = 20.0,
+    user_agent: str | None = None,
+) -> bytes:
     (limiter or DEFAULT_LIMITER).wait()
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent or USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - http(s) only
         return resp.read()

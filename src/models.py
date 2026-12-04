@@ -5,6 +5,21 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass, field
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "ref_src", "cmpid", "smid"}
+
+
+def canonical_url(url: str) -> str:
+    """Drop tracking params (utm_*, fbclid, ...) and fragments so the same
+    article always hashes to the same id."""
+    parts = urlsplit(url.strip())
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in TRACKING_PARAMS
+    ]
+    return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path, urlencode(query), ""))
 
 
 def sha256_hex(value: str) -> str:
@@ -22,9 +37,12 @@ class Article:
     published_at: str | None = None
     fetched_at: str | None = None
     lang: str = "en"
+    category: str | None = None
     article_id: str = ""
 
     def __post_init__(self) -> None:
+        if self.url:
+            self.url = canonical_url(self.url)
         if not self.article_id:
             self.article_id = compute_article_id(self.url, self.text)
 
@@ -40,7 +58,7 @@ class Article:
 def compute_article_id(url: str | None, text: str) -> str:
     """URL SHA-256 when a URL exists (dedup key), otherwise content SHA-256."""
     if url:
-        return sha256_hex(url.strip())
+        return sha256_hex(canonical_url(url))
     return sha256_hex(text.strip())
 
 

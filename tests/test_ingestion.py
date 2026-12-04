@@ -183,3 +183,101 @@ xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>T</titl
     arts = fetch_rss("https://e.com/feed", limit=3, fetcher=fetcher)
     assert [a.title for a in arts] == ["Newest", "Older", "Undated"]
     assert [a.title for a in fetch_rss("https://e.com/feed", limit=1, fetcher=fetcher)] == ["Newest"]
+
+
+# ---- feeds.yaml options: window / full_text_in_rss / min_word_count / category ----
+
+def _feed(items):
+    xml = "".join(
+        f"<item><title>{t}</title><link>https://e.com/{slug}</link><pubDate>{d}</pubDate>"
+        f"<content:encoded><![CDATA[<p>{body}</p>]]></content:encoded></item>"
+        for t, slug, d, body in items
+    )
+    return (
+        '<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+        f"<channel><title>T</title>{xml}</channel></rss>"
+    ).encode()
+
+
+LONG = "Operators doubled down on night trains. " * 60
+SHORT = "Breaking: short flash."
+
+
+def test_window_limits_checked_entries():
+    fetcher = FakeFetcher({"https://e.com/feed": _feed([
+        ("A", "a", "Mon, 03 Jan 2026 00:00:00 GMT", LONG),
+        ("B", "b", "Mon, 02 Jan 2026 00:00:00 GMT", LONG),
+        ("C", "c", "Mon, 01 Jan 2026 00:00:00 GMT", LONG),
+    ])})
+    arts = fetch_rss("https://e.com/feed", fetcher=fetcher, window=2, skip=lambda u: u.endswith("/a"))
+    # A is read; only B is inside the 2-entry window, C is too old
+    assert [a.title for a in arts] == ["B"]
+
+
+def test_full_text_true_never_fetches_page():
+    fetcher = FakeFetcher({"https://e.com/feed": _feed([("S", "s", "Mon, 01 Jan 2026 00:00:00 GMT", SHORT)])})
+    arts = fetch_rss("https://e.com/feed", fetcher=fetcher, full_text_in_rss=True)
+    assert arts[0].text == SHORT
+    assert fetcher.calls == ["https://e.com/feed"]
+
+
+def test_full_text_false_always_fetches_page():
+    fetcher = FakeFetcher({
+        "https://e.com/feed": _feed([("Long RSS", "teaser", "Mon, 01 Jan 2026 00:00:00 GMT", LONG)]),
+        "https://e.com/teaser": ARTICLE_HTML.encode(),
+    })
+    (art,) = fetch_rss("https://e.com/feed", fetcher=fetcher, full_text_in_rss=False)
+    assert "doubled down on overnight services" in art.text  # page text, not RSS body
+    assert fetcher.calls == ["https://e.com/feed", "https://e.com/teaser"]
+
+
+def test_min_word_count_skips_and_reports():
+    fetcher = FakeFetcher({"https://e.com/feed": _feed([
+        ("Long", "long", "Mon, 02 Jan 2026 00:00:00 GMT", LONG),
+        ("Short", "short", "Mon, 01 Jan 2026 00:00:00 GMT", SHORT),
+    ])})
+    skipped = []
+    arts = fetch_rss("https://e.com/feed", fetcher=fetcher, full_text_in_rss=True, min_word_count=350,
+                     on_skip=lambda art, reason: skipped.append((art.title, reason)))
+    assert [a.title for a in arts] == ["Long"]
+    assert skipped == [("Short", "too short (3 < 350 words)")]
+
+
+def test_category_is_attached():
+    fetcher = FakeFetcher({"https://e.com/feed": _feed([("A", "a", "Mon, 01 Jan 2026 00:00:00 GMT", LONG)])})
+    (art,) = fetch_rss("https://e.com/feed", fetcher=fetcher, category="tech")
+    assert art.category == "tech"
+
+
+def test_store_mark_skipped_counts_as_read(tmp_path):
+    store = ArticleStore(tmp_path / "raw")
+    art = Article(title="t", text="short", source="s", url="https://e.com/short")
+    store.mark_skipped(art, "too short")
+    assert store.has_url("https://e.com/short")
+
+
+@pytest.mark.parametrize(
+    "raw,clean",
+    [
+        ("https://e.com/a/?utm_source=feed", "https://e.com/a/"),
+        ("https://E.com/a?id=3&utm_medium=rss&fbclid=x#top", "https://e.com/a?id=3"),
+        ("https://e.com/a?page=2", "https://e.com/a?page=2"),
+    ],
+)
+def test_canonical_url(raw, clean):
+    from src.models import canonical_url
+
+    assert canonical_url(raw) == clean
+
+
+def test_tracking_params_do_not_break_dedup(tmp_path):
+    store = ArticleStore(tmp_path / "raw")
+    store.save(Article(title="t", text="x", source="s", url="https://e.com/a/?utm_source=feed"))
+    assert store.has_url("https://e.com/a/")
+    assert store.has_url("https://e.com/a/?utm_source=twitter&utm_medium=social")
+
+
+def test_truncated_full_text_feed_warns(capsys):
+    fetcher = FakeFetcher({"https://e.com/feed": _feed([("S", "s", "Mon, 01 Jan 2026 00:00:00 GMT", SHORT)])})
+    assert fetch_rss("https://e.com/feed", fetcher=fetcher, full_text_in_rss=True, min_word_count=350) == []
+    assert "full_text_in_rss: false" in capsys.readouterr().out

@@ -2,27 +2,41 @@
 #
 #   cp config/feeds.example.yaml config/feeds.yaml
 #
-# Feeds read by `polyglot --rss`:
+# Usage:
+#   polyglot --rss                          # every enabled feed
+#   polyglot --rss aeon "NPR - News"        # by name (or its slug: npr-news)
+#   polyglot --rss tech                     # every feed in a category
+#   polyglot --rss https://x.com/feed.xml   # an ad-hoc feed URL
 #
-#   polyglot --rss                    # every enabled feed below
-#   polyglot --rss aeon npr           # only the named feeds
-#   polyglot --rss https://x/feed.xml # an ad-hoc feed URL
-#
-# "Unread" = not yet stored in data/raw_articles/ (URL SHA-256).
-# Entries are taken newest-first, up to `limit` new articles per feed.
+# Each run checks the newest `max_articles_per_feed` entries of every feed and
+# processes the ones not yet in data/raw_articles/ (URL SHA-256 dedup).
 
-defaults:
+settings:
+  user_agent: "PolyglotReaderBot/1.0 (Personal Language Learning Pipeline)"
+  request_delay_sec: 2.0       # must be >= 2.0
+  min_word_count: 350          # skip short news flashes / video pages (never re-fetched)
+  max_articles_per_feed: 5     # newest entries checked per feed per run
   lang: en
-  limit: 2
 
 feeds:
-  - name: the-conversation
-    url: https://theconversation.com/global/articles.atom
-  - name: aeon
-    url: https://aeon.co/feed.rss
-    limit: 1
-  - name: npr
-    url: https://feeds.npr.org/1001/rss.xml
-  - name: guardian-science
-    url: https://www.theguardian.com/science/rss
-    enabled: false
+  - name: "The Conversation - Global"
+    url: "https://theconversation.com/global/articles.atom"
+    category: "analysis"
+    full_text_in_rss: true      # RSS carries the full article body
+
+  - name: "Aeon"
+    url: "https://aeon.co/feed.rss"
+    category: "essay"
+    full_text_in_rss: false     # RSS is a teaser: fetch the page with trafilatura
+    max_articles_per_feed: 2    # per-feed override
+
+  - name: "NPR - News"
+    url: "https://feeds.npr.org/1001/rss.xml"
+    category: "news"
+    full_text_in_rss: false
+
+  - name: "Guardian Science"
+    url: "https://www.theguardian.com/science/rss"
+    category: "science"
+    enabled: false              # skipped by bare --rss; still usable by name
+    # full_text_in_rss omitted = auto-detect teaser vs full text

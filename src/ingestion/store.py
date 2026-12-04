@@ -31,5 +31,13 @@ class ArticleStore:
         path.write_text(json.dumps(article.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
         return path
 
+    def mark_skipped(self, article: Article, reason: str) -> Path:
+        """Remember a filtered-out article so it is never fetched again."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self.path_for(article.article_id)
+        data = {**article.to_dict(), "skipped_reason": reason}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
+
     def load(self, article_id: str) -> Article:
         return Article.from_dict(json.loads(self.path_for(article_id).read_text(encoding="utf-8")))

@@ -66,10 +66,11 @@ uv run polyglot --url https://example.com/article-a --url https://example.com/ar
 # 3. System clipboard: copy article text (or a single article URL) and run
 uv run polyglot --clipboard
 
-# 4. RSS: newest unread entries from config/feeds.yaml
-uv run polyglot --rss                       # every enabled feed
-uv run polyglot --rss aeon npr              # only these feed names
-uv run polyglot --rss https://x.com/feed    # an ad-hoc feed URL
+# 4. RSS: unread entries among the newest N of each feed in config/feeds.yaml
+uv run polyglot --rss                          # every enabled feed
+uv run polyglot --rss "NPR - News" the-verge   # by name or its slug
+uv run polyglot --rss tech                     # every feed in a category
+uv run polyglot --rss https://x.com/feed       # an ad-hoc feed URL
 ```
 
 | Option | Description |
@@ -77,9 +78,9 @@ uv run polyglot --rss https://x.com/feed    # an ad-hoc feed URL
 | `--file PATH` | Local article, repeatable |
 | `--url URL` | Article URL, repeatable |
 | `--clipboard` | Read from the clipboard (`pbpaste` on macOS, PowerShell on Windows, `wl-paste`/`xclip`/`xsel` on Linux). If the clipboard holds only a URL, that page is fetched. Otherwise the text is used directly; a markdown heading or a short headline-like first line becomes the title. |
-| `--rss [FEED ...]` | Feeds from `--feeds-config` |
+| `--rss [FEED ...]` | Feeds from `--feeds-config`, optionally filtered by name, slug, category, or URL |
 | `--feeds-config PATH` | Default `config/feeds.yaml` |
-| `--limit N` | Max unread entries per feed (overrides `feeds.yaml`) |
+| `--limit N` | Max articles to process per feed (default: every unread one in the window) |
 | `--lang` | Article language (default `en`; for `--rss`, each feed's `lang`) |
 | `--non-interactive` | Accept all candidates without review |
 | `--force` | Re-process articles that were already ingested |
@@ -91,23 +92,40 @@ uv run polyglot --rss https://x.com/feed    # an ad-hoc feed URL
 `config/feeds.example.yaml`.
 
 ```yaml
-defaults:
-  lang: en
-  limit: 2            # unread articles per feed per run
+settings:
+  user_agent: "PolyglotReaderBot/1.0 (Personal Language Learning Pipeline)"
+  request_delay_sec: 2.0       # must be >= 2.0
+  min_word_count: 350          # skip news flashes / video pages
+  max_articles_per_feed: 5     # newest entries checked per feed per run
 feeds:
-  - name: aeon
-    url: https://aeon.co/feed.rss
-    limit: 1
-  - name: guardian-science
-    url: https://www.theguardian.com/science/rss
-    enabled: false    # skipped by bare --rss, still usable as --rss guardian-science
+  - name: "The Conversation - Global"
+    url: "https://theconversation.com/global/articles.atom"
+    category: "analysis"       # copied into highlights.json, usable as --rss analysis
+    full_text_in_rss: true     # trust the RSS body, never fetch the page
+  - name: "MIT Technology Review"
+    url: "https://www.technologyreview.com/feed/"
+    category: "tech"
+    full_text_in_rss: false    # RSS is a teaser: always fetch the page with trafilatura
+    enabled: false             # skipped by bare --rss, still usable by name
 ```
 
-An article counts as *unread* until it has been processed, meaning it is stored in `data/raw_articles/` and
-deduplicated by URL SHA-256. Each feed is read newest-first, and each run takes the next `limit` unread entries.
-Entries that only carry a teaser are fetched in full with trafilatura, with at least 2 s between requests.
-If one feed fails, the rest are still processed.
+| Field | Meaning |
+| --- | --- |
+| `settings.user_agent` | User-Agent sent with every feed/page request |
+| `settings.request_delay_sec` | Minimum delay between requests. Values below 2.0 are rejected. |
+| `settings.min_word_count` | Shorter articles are skipped and recorded, so they are never fetched again |
+| `settings.max_articles_per_feed` | How many of the newest entries are checked each run. Can also be set per feed. |
+| `full_text_in_rss` | `true` = use the RSS body; `false` = always fetch the page; omitted = fetch only when the body looks like a teaser |
+| `category`, `lang`, `enabled` | Optional, per feed |
+
+Each run looks at the newest `max_articles_per_feed` entries of every feed and processes the ones that are still
+*unread*. An article is read once it is stored in `data/raw_articles/`; deduplication uses the URL SHA-256 with
+tracking parameters such as `utm_*` stripped. If one feed fails, the rest are still processed. If a
+`full_text_in_rss: true` feed only yields short bodies, you get a warning that it probably carries summaries only.
 Quote names YAML treats as booleans, for example `name: 'off'`.
+
+Some publishers block automated page fetches (HTTP 403 or dropped connections). For those, open the article
+in your browser, copy the text, and use `--clipboard`. See [`config/sources.md`](config/sources.md) for tested sources.
 
 ### Review keys
 
@@ -131,6 +149,7 @@ Only items marked `y` (or all items with `--non-interactive`) are exported to
 
 ```
 config/feeds.example.yaml  RSS feed template (copy to config/feeds.yaml, git-ignored)
+config/sources.md      where to find articles + which sites can be auto-fetched
 data/corpora/          curated expression lists (committed)
 data/raw_articles/     fetched article JSON            (git-ignored)
 data/user_state/       <lang>_vocab.json mastery state (git-ignored)
