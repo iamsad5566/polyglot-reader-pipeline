@@ -1,0 +1,37 @@
+# Curated English idioms / discourse expressions matched case-insensitively.
+# One expression per line. Lines starting with '#' are comments.
+# Expressions still pass through the Zipf i+1 band filter.
+at odds with
+at stake
+by and large
+by the same token
+come to terms with
+for what it's worth
+in hindsight
+in lieu of
+in the wake of
+in tandem
+on the cusp of
+on balance
+on the fence
+to be sure
+cut corners
+a far cry from
+bear the brunt of
+the tip of the iceberg
+a double-edged sword
+a case in point
+in a nutshell
+off the hook
+on the back burner
+up in the air
+par for the course
+take stock of
+weigh in on
+the bottom line
+a stopgap measure
+by no means
+in earnest
+across the board
+a foregone conclusion
+fall through the cracks

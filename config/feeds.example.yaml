@@ -1,0 +1,28 @@
+# Example feed list. Copy it to config/feeds.yaml (git-ignored) and edit:
+#
+#   cp config/feeds.example.yaml config/feeds.yaml
+#
+# Feeds read by `polyglot --rss`:
+#
+#   polyglot --rss                    # every enabled feed below
+#   polyglot --rss aeon npr           # only the named feeds
+#   polyglot --rss https://x/feed.xml # an ad-hoc feed URL
+#
+# "Unread" = not yet stored in data/raw_articles/ (URL SHA-256).
+# Entries are taken newest-first, up to `limit` new articles per feed.
+
+defaults:
+  lang: en
+  limit: 2
+
+feeds:
+  - name: the-conversation
+    url: https://theconversation.com/global/articles.atom
+  - name: aeon
+    url: https://aeon.co/feed.rss
+    limit: 1
+  - name: npr
+    url: https://feeds.npr.org/1001/rss.xml
+  - name: guardian-science
+    url: https://www.theguardian.com/science/rss
+    enabled: false

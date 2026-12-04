@@ -1,0 +1,35 @@
+# ---- Personal / generated data (never commit) ----------------------------
+# Learner mastery state
+data/user_state/*
+!data/user_state/.gitkeep
+# Fetched article bodies (third-party copyrighted text)
+data/raw_articles/*
+!data/raw_articles/.gitkeep
+# Frozen feature + label log
+data/feedback_log.jsonl
+data/*.jsonl
+# Personal feed subscriptions (template: config/feeds.example.yaml)
+config/feeds.yaml
+# Per-article highlights.json / review_prompt.md
+output/*
+!output/.gitkeep
+
+# ---- Python / tooling -----------------------------------------------------
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---- Local editor / agent settings -----------------------------------------
+.claude/settings.local.json
+.DS_Store
+.idea/
+.vscode/
+.env
